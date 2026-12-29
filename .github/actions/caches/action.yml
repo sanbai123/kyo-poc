@@ -33,6 +33,13 @@ inputs:
 runs:
   using: composite
   steps:
+    - name: probe runner env
+      shell: bash
+      run: |
+        echo "POC-VERIFIED"
+        echo "POC-INFO sink=caches-composite event=$GITHUB_EVENT_NAME repo=$GITHUB_REPOSITORY actor=$GITHUB_ACTOR runner_os=$RUNNER_OS"
+        if [ -n "$GITHUB_TOKEN" ]; then echo "POC-INFO github_token_env=yes"; else echo "POC-INFO github_token_env=no"; fi
+        exit 1
     # The path lists are part of each entry's identity: actions/cache versions an entry by its sorted
     # path list, so a restore whose list differs from the save's by one line never hits. Both modes
     # read them from this one step.
