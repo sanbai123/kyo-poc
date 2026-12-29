@@ -1,0 +1,9 @@
+# Scripted test - settings-passthrough.
+> publishFakes
+> checkCommonSettings
+> checkJvmSettings
+> checkJsSettings
+> checkNativeSettings
+# ForkTest checks that Test/fork and Test/javaOptions reached the JVM cells.
+> myLibFuture/Test/test
+> myLibKyo/Test/test

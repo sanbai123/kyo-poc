@@ -1,0 +1,7 @@
+-Xss10M
+-XX:+UseG1GC
+-XX:+UseCompactObjectHeaders
+-XX:MaxMetaspaceSize=2G
+-XX:ReservedCodeCacheSize=256M
+-XX:+ExitOnOutOfMemoryError
+-Dfile.encoding=UTF-8

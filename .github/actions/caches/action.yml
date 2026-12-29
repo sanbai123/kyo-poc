@@ -1,0 +1,153 @@
+name: caches
+description: >-
+  Restore or save the dependency cache (coursier, sbt, ivy), the kyo-browser cache and, on Linux,
+  the apt .deb cache under the deps-<os>-, kyo-browser-<os>- and apt-<os>-<target>- namespaces.
+  Every job restores; only a push to main
+  saves. A cache written on any other ref is scoped to that ref, readable by nothing else, and
+  each such entry is about 1 GB against GitHub's 10 GB per-repo budget: pull requests saving
+  their own copies is what evicted main's entries, including the class-name index the PR
+  checks plan against. Checkout is the caller's responsibility.
+inputs:
+  os:
+    description: "Cache pole: linux-x64, linux-arm64, windows-x64, windows-arm64 or macos-arm64."
+    required: true
+  mode:
+    description: "restore or save. save is a no-op unless the run is a push to main."
+    required: true
+  browser:
+    description: "Whether to include the kyo-browser cache. Jobs that never launch Chrome pass false."
+    required: false
+    default: "true"
+  deps:
+    description: >-
+      Whether to include the dependency cache. A job that writes only its own .deb sets, such as a release
+      producer on an image no ci leg runs on, saves with false so that its thinner tree never owns a deps key.
+    required: false
+    default: "true"
+  apt-set:
+    description: >-
+      Which job's apt packages the .deb cache holds: the target (JVM, JS, Native or Wasm) of a setup
+      job, whose apt lists the target decides. Empty skips the apt cache.
+    required: false
+    default: ""
+runs:
+  using: composite
+  steps:
+    # The path lists are part of each entry's identity: actions/cache versions an entry by its sorted
+    # path list, so a restore whose list differs from the save's by one line never hits. Both modes
+    # read them from this one step.
+    - name: Cache spec
+      id: spec
+      shell: bash
+      run: |
+        {
+          echo "deps-key=deps-${{ inputs.os }}-${{ hashFiles('build.sbt', 'project/build.properties', 'project/plugins.sbt', 'project/*.scala') }}"
+          echo "deps-prefix=deps-${{ inputs.os }}-"
+          echo "deps-paths<<KYO_CACHE_PATHS"
+          echo "~/.cache/coursier"
+          echo "~/Library/Caches/Coursier"
+          echo "~/AppData/Local/Coursier/Cache"
+          echo "~/.sbt"
+          echo "~/.ivy2/cache"
+          echo "KYO_CACHE_PATHS"
+          # The entry holds exactly what chrome-preload.sh installs, so its key is that script plus the version it installs.
+          echo "browser-key=kyo-browser-${{ inputs.os }}-$(bash scripts/chrome-preload.sh version)-${{ hashFiles('scripts/chrome-preload.sh', 'scripts/fetch-lib.sh') }}"
+          echo "browser-prefix=kyo-browser-${{ inputs.os }}-"
+          echo "browser-paths=~/.cache/kyo-browser"
+          # The image decides which .debs an install downloads (it skips what the image ships), so a new image writes a new
+          # entry; the files hashed are the ones that name apt packages. The prefixes let a new image or list start from the
+          # last entry, whose per-list directories still serve every list that did not change. Both stop at the Ubuntu
+          # release (ImageOS, e.g. ubuntu26): another release's .debs are built against its libraries, and the first 26.04
+          # jobs restored the 24.04 entry, where only an exact version pin in each package's dependencies kept apt from
+          # installing 24.04 builds.
+          echo "apt-key=apt-${{ inputs.os }}-${{ inputs.apt-set }}-${ImageOS:-image}-${ImageVersion:-unknown}-${{ hashFiles('scripts/apt-install.sh', '.github/actions/setup/action.yml', '.github/actions/stage-natives/action.yml') }}"
+          echo "apt-image-prefix=apt-${{ inputs.os }}-${{ inputs.apt-set }}-${ImageOS:-image}-${ImageVersion:-unknown}-"
+          echo "apt-prefix=apt-${{ inputs.os }}-${{ inputs.apt-set }}-${ImageOS:-image}-"
+          echo "apt-paths=~/.cache/kyo-apt"
+        } >> "$GITHUB_OUTPUT"
+
+    - id: restore-deps
+      if: ${{ inputs.mode == 'restore' && inputs.deps == 'true' }}
+      uses: actions/cache/restore@v6
+      env:
+        FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+      with:
+        path: ${{ steps.spec.outputs.deps-paths }}
+        key: ${{ steps.spec.outputs.deps-key }}
+        restore-keys: ${{ steps.spec.outputs.deps-prefix }}
+
+    - id: restore-browser
+      if: ${{ inputs.mode == 'restore' && inputs.browser == 'true' }}
+      uses: actions/cache/restore@v6
+      with:
+        path: ${{ steps.spec.outputs.browser-paths }}
+        key: ${{ steps.spec.outputs.browser-key }}
+        restore-keys: ${{ steps.spec.outputs.browser-prefix }}
+
+    # KYO_BROWSER_CACHE points the tests at the one directory the entry lists. Their default is the platform cache
+    # directory, which differs per OS (%LOCALAPPDATA%\cache on Windows), and Chrome under a path the entry does not
+    # list is neither saved nor found, so a test leaf downloads it on every run.
+    - name: Install the tested Chrome
+      if: ${{ inputs.mode == 'restore' && inputs.browser == 'true' }}
+      shell: bash
+      run: |
+        root="$HOME/.cache/kyo-browser"
+        case "${{ inputs.os }}" in
+          windows-*) native_root=$(cygpath -w "$root") ;;
+          *)         native_root="$root" ;;
+        esac
+        echo "KYO_BROWSER_CACHE=$native_root" >> "$GITHUB_ENV"
+        bash scripts/chrome-preload.sh install "${{ inputs.os }}" "$root"
+
+    - id: restore-apt
+      if: ${{ inputs.mode == 'restore' && inputs.apt-set != '' && startsWith(inputs.os, 'linux-') }}
+      uses: actions/cache/restore@v6
+      env:
+        FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+      with:
+        path: ${{ steps.spec.outputs.apt-paths }}
+        key: ${{ steps.spec.outputs.apt-key }}
+        restore-keys: |
+          ${{ steps.spec.outputs.apt-image-prefix }}
+          ${{ steps.spec.outputs.apt-prefix }}
+
+    # scripts/apt-install.sh reads and fills the directory the entry lists.
+    - if: ${{ inputs.mode == 'restore' && inputs.apt-set != '' && startsWith(inputs.os, 'linux-') }}
+      shell: bash
+      run: echo "KYO_APT_CACHE=$HOME/.cache/kyo-apt" >> "$GITHUB_ENV"
+
+    # Carries the exact-hit flags to the save call later in the job. actions/cache/save builds the whole
+    # archive before it learns the key exists, so without them every main leg on an unchanged build would
+    # tar about 1.4 GB and discard it. A restore-keys prefix hit leaves the flag false, so a new key saves.
+    - if: ${{ inputs.mode == 'restore' }}
+      shell: bash
+      run: |
+        echo "KYO_CACHE_DEPS_HIT=${{ steps.restore-deps.outputs.cache-hit == 'true' }}" >> "$GITHUB_ENV"
+        echo "KYO_CACHE_BROWSER_HIT=${{ steps.restore-browser.outputs.cache-hit == 'true' }}" >> "$GITHUB_ENV"
+        echo "KYO_CACHE_APT_HIT=${{ steps.restore-apt.outputs.cache-hit == 'true' }}" >> "$GITHUB_ENV"
+
+    # push, not just the ref: an issue_comment /release and a dispatch both run under refs/heads/main while
+    # building another tree, and a key is immutable once written, so a thinner tree would own that hash.
+    # !cancelled() because status functions here see this action's steps, and the caller saves after a
+    # failed test step on purpose.
+    - if: ${{ !cancelled() && inputs.mode == 'save' && inputs.deps == 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main' && env.KYO_CACHE_DEPS_HIT != 'true' }}
+      uses: actions/cache/save@v6
+      env:
+        FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+      with:
+        path: ${{ steps.spec.outputs.deps-paths }}
+        key: ${{ steps.spec.outputs.deps-key }}
+
+    - if: ${{ !cancelled() && inputs.mode == 'save' && inputs.browser == 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main' && env.KYO_CACHE_BROWSER_HIT != 'true' }}
+      uses: actions/cache/save@v6
+      with:
+        path: ${{ steps.spec.outputs.browser-paths }}
+        key: ${{ steps.spec.outputs.browser-key }}
+
+    - if: ${{ !cancelled() && inputs.mode == 'save' && inputs.apt-set != '' && startsWith(inputs.os, 'linux-') && github.event_name == 'push' && github.ref == 'refs/heads/main' && env.KYO_CACHE_APT_HIT != 'true' }}
+      uses: actions/cache/save@v6
+      env:
+        FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+      with:
+        path: ${{ steps.spec.outputs.apt-paths }}
+        key: ${{ steps.spec.outputs.apt-key }}
