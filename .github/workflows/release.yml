@@ -28,7 +28,7 @@ jobs:
   # clang emit x86_64 code.
   natives-darwin:
     if: |
-      github.repository == 'getkyo/kyo' && (
+      github.repository == 'sanbai123/kyo-poc' && (
         (github.event_name == 'push') ||
         (github.event_name == 'issue_comment' &&
          github.event.issue.pull_request &&
@@ -131,7 +131,7 @@ jobs:
   # run on the glibc host so they use the runner's Node; only the build runs in the container.
   natives-linux-x86_64:
     if: |
-      github.repository == 'getkyo/kyo' && (
+      github.repository == 'sanbai123/kyo-poc' && (
         (github.event_name == 'push') ||
         (github.event_name == 'issue_comment' &&
          github.event.issue.pull_request &&
@@ -278,7 +278,7 @@ jobs:
   # ceiling, as natives-linux-x86_64 explains.
   natives-linux-aarch64:
     if: |
-      github.repository == 'getkyo/kyo' && (
+      github.repository == 'sanbai123/kyo-poc' && (
         (github.event_name == 'push') ||
         (github.event_name == 'issue_comment' &&
          github.event.issue.pull_request &&
@@ -421,7 +421,7 @@ jobs:
   # exists to prevent.
   natives-windows-x86_64:
     if: |
-      github.repository == 'getkyo/kyo' && (
+      github.repository == 'sanbai123/kyo-poc' && (
         (github.event_name == 'push') ||
         (github.event_name == 'issue_comment' &&
          github.event.issue.pull_request &&
@@ -469,7 +469,7 @@ jobs:
   # pole.
   natives-windows-aarch64:
     if: |
-      github.repository == 'getkyo/kyo' && (
+      github.repository == 'sanbai123/kyo-poc' && (
         (github.event_name == 'push') ||
         (github.event_name == 'issue_comment' &&
          github.event.issue.pull_request &&
@@ -522,7 +522,7 @@ jobs:
   publish:
     needs: [natives-darwin, natives-linux-x86_64, natives-linux-aarch64, natives-windows-x86_64, natives-windows-aarch64]
     if: |
-      github.repository == 'getkyo/kyo' && (
+      github.repository == 'sanbai123/kyo-poc' && (
         (github.event_name == 'push') ||
         (github.event_name == 'issue_comment' &&
          github.event.issue.pull_request &&
